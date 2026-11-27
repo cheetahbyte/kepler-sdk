@@ -11,6 +11,7 @@ export type PluginCapabilities = {
   isSearchProvider: boolean;
   /** Supplies native File Search results; absent on older manifests. */
   isFileSearchProvider?: boolean;
+  isDictationProvider?: boolean;
   /** Can turn a query into an inline widget view */
   hasWidget: boolean;
   /** Contributes items to the look-ahead strip */
@@ -41,6 +42,16 @@ export type PluginFileSearchProviderDescriptor = {
   title: string;
 };
 
+export type PluginDictationProviderDescriptor = {
+  id: string;
+  title: string;
+  description?: string;
+  privacyTitle?: string;
+  privacySummary?: string;
+  supportsPrompt?: boolean;
+  pricePerMinute?: number;
+};
+
 export type PluginWidgetDescriptor = {
   id: string;
   title?: string;
@@ -61,6 +72,7 @@ export type PluginContributionsDescriptor = {
   searchModes: PluginCommandDescriptor[];
   searchProviders: PluginProviderDescriptor[];
   fileSearchProviders?: PluginFileSearchProviderDescriptor[];
+  dictationProviders?: PluginDictationProviderDescriptor[];
   widgets: PluginWidgetDescriptor[];
   lookAhead: PluginLookAheadDescriptor[];
 };

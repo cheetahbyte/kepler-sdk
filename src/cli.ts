@@ -196,6 +196,7 @@ async function buildManifestObject(entry: string): Promise<ManifestObject> {
   const searchModesArr = validateContributions(obj.searchModes, "searchModes", true);
   const searchProvidersArr = validateContributions(obj.searchProviders, "searchProviders", false);
   const fileSearchProvidersArr = validateContributions(obj.fileSearchProviders, "fileSearchProviders", true);
+  const dictationProvidersArr = validateContributions(obj.dictationProviders, "dictationProviders", true);
   const widgetsArr = validateContributions(obj.widgets, "widgets", false);
   const lookAheadArr = validateContributions(obj.lookAhead, "lookAhead", true);
 
@@ -208,6 +209,7 @@ async function buildManifestObject(entry: string): Promise<ManifestObject> {
     hasSearchMode: hasSearchModes,
     isSearchProvider: hasSearchProviders,
     ...(obj.fileSearchProviders != null ? { isFileSearchProvider: fileSearchProvidersArr.length > 0 } : {}),
+    ...(obj.dictationProviders != null ? { isDictationProvider: dictationProvidersArr.length > 0 } : {}),
     hasWidget: hasWidgets,
     lookAhead: hasLookAhead,
   };
@@ -241,6 +243,16 @@ async function buildManifestObject(entry: string): Promise<ManifestObject> {
     title: p.title,
   }));
 
+  const dictationProvidersDesc = dictationProvidersArr.map((p) => ({
+    id: p.id,
+    title: p.title,
+    ...(p.description !== undefined ? { description: p.description } : {}),
+    ...(p.privacyTitle !== undefined ? { privacyTitle: p.privacyTitle } : {}),
+    ...(p.privacySummary !== undefined ? { privacySummary: p.privacySummary } : {}),
+    ...(p.supportsPrompt !== undefined ? { supportsPrompt: p.supportsPrompt } : {}),
+    ...(p.pricePerMinute !== undefined ? { pricePerMinute: p.pricePerMinute } : {}),
+  }));
+
   const widgetsDesc = (widgetsArr ?? []).map((r) => ({
     id: r.id,
     ...(r.title != null ? { title: r.title } : {}),
@@ -265,6 +277,7 @@ async function buildManifestObject(entry: string): Promise<ManifestObject> {
     searchModesDesc.length > 0 ||
     searchProvidersDesc.length > 0 ||
     fileSearchProvidersDesc.length > 0 ||
+    dictationProvidersDesc.length > 0 ||
     widgetsDesc.length > 0 ||
     lookAheadDesc.length > 0;
 
@@ -286,6 +299,7 @@ async function buildManifestObject(entry: string): Promise<ManifestObject> {
       searchModes: searchModesDesc,
       searchProviders: searchProvidersDesc,
       ...(obj.fileSearchProviders != null ? { fileSearchProviders: fileSearchProvidersDesc } : {}),
+      ...(obj.dictationProviders != null ? { dictationProviders: dictationProvidersDesc } : {}),
       widgets: widgetsDesc,
       lookAhead: lookAheadDesc,
     };
@@ -341,6 +355,10 @@ function validateContributions(
     }
     if (collection === "fileSearchProviders" && typeof contribution.run !== "function") {
       console.error(`${collection}[${index}].run is required`);
+      process.exit(1);
+    }
+    if (collection === "dictationProviders" && typeof contribution.transcribe !== "function") {
+      console.error(`${collection}[${index}].transcribe is required`);
       process.exit(1);
     }
     return contribution;

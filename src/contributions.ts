@@ -79,10 +79,41 @@ export type PluginLookAhead = {
   run(ctx: PluginContext): MaybePromise<LookAheadItem[]>;
 };
 
+export type DictationRequest = {
+  audioBase64: string;
+  mimeType: string;
+  sampleRate: number;
+  language?: string;
+  vocabulary: string[];
+  prompt?: string;
+};
+
+export type DictationErrorCode = "apiKeyMissing" | "apiKeyRejected" | "serviceUnavailable";
+
+export type DictationResponse =
+  | string
+  | { text: string }
+  | { error: DictationErrorCode; message?: string };
+
+export type PluginDictationProvider = {
+  id: string;
+  title: string;
+  description?: string;
+  privacyTitle?: string;
+  privacySummary?: string;
+  supportsPrompt?: boolean;
+  pricePerMinute?: number;
+  transcribe(
+    request: DictationRequest,
+    ctx: PluginContext
+  ): MaybePromise<DictationResponse>;
+};
+
 export type PluginContributions = {
   searchModes: PluginCommand[];
   searchProviders: PluginProvider[];
   fileSearchProviders?: PluginFileSearchProvider[];
+  dictationProviders?: PluginDictationProvider[];
   widgets: PluginResolver[];
   lookAhead: PluginLookAhead[];
 };

@@ -2,6 +2,7 @@ import type {
   PluginCommand,
   PluginProvider,
   PluginFileSearchProvider,
+  PluginDictationProvider,
   PluginResolver,
   PluginLookAhead,
 } from "./contributions";
@@ -20,6 +21,12 @@ export const Provider = {
 
 export const FileSearch = {
   provider(config: PluginFileSearchProvider): PluginFileSearchProvider {
+    return config;
+  },
+};
+
+export const Dictation = {
+  provider(config: PluginDictationProvider): PluginDictationProvider {
     return config;
   },
 };
