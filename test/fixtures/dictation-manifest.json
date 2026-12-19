@@ -1,0 +1,49 @@
+{
+  "id": "com.example.speech",
+  "name": "Speech",
+  "version": "1.0.0",
+  "author": "Kepler",
+  "capabilities": {
+    "hasSearchMode": false,
+    "isSearchProvider": false,
+    "isDictationProvider": true,
+    "hasWidget": false,
+    "lookAhead": false
+  },
+  "permissions": [
+    "network"
+  ],
+  "networkUrls": [
+    "openai.com",
+    "deepgram.com"
+  ],
+  "contributions": {
+    "searchModes": [],
+    "searchProviders": [],
+    "dictationProviders": [
+      {
+        "id": "multipart",
+        "title": "Multipart",
+        "description": "Uploads the recording as a form file.",
+        "privacyTitle": "Your voice is sent to OpenAI",
+        "privacySummary": "Audio is uploaded after you finish dictating.",
+        "supportsPrompt": true,
+        "pricePerMinute": 0.003
+      },
+      {
+        "id": "raw",
+        "title": "Raw"
+      }
+    ],
+    "widgets": [],
+    "lookAhead": []
+  },
+  "settings": [
+    {
+      "id": "apiKey",
+      "title": "API Key",
+      "kind": "secureText",
+      "defaultValue": ""
+    }
+  ]
+}

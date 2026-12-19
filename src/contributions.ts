@@ -79,17 +79,37 @@ export type PluginLookAhead = {
   run(ctx: PluginContext): MaybePromise<LookAheadItem[]>;
 };
 
+/** One finished recording, sent to `transcribe` after the user stops dictating. */
 export type DictationRequest = {
+  /**
+   * The whole recording as standard base64. Pass it straight to
+   * `fetch` as `bodyBase64` or as a `multipart` file part's `base64`.
+   */
   audioBase64: string;
+  /** Currently always `"audio/wav"`: 16-bit PCM, mono. */
   mimeType: string;
+  /** Samples per second; currently always 24000. */
   sampleRate: number;
+  /**
+   * ISO 639-1 code of the user's dictation language (`"en"`, `"de"`, `"fr"`,
+   * `"es"`, `"ja"`). Omitted when the language should be detected automatically.
+   */
   language?: string;
+  /** Words and names the user wants recognized; may be empty. */
   vocabulary: string[];
+  /** The user's transcription prompt, trimmed. Only sent when `supportsPrompt` is true and it is nonempty. */
   prompt?: string;
 };
 
 export type DictationErrorCode = "apiKeyMissing" | "apiKeyRejected" | "serviceUnavailable";
 
+/**
+ * The transcript (a string or `{ text }`, trimmed by Kepler), or an error.
+ * With a nonempty `message`, Kepler shows it instead of the error code's
+ * default text. Throwing, rejecting, or exceeding the 35 s deadline shows a
+ * generic "service unavailable" error, so return `{ error, message }` for
+ * failures the user can act on.
+ */
 export type DictationResponse =
   | string
   | { text: string }
@@ -97,12 +117,22 @@ export type DictationResponse =
 
 export type PluginDictationProvider = {
   id: string;
+  /** Shown in Settings > Dictation as `<title> — <plugin name>`. */
   title: string;
+  /** Included in the manifest; Kepler does not currently display it. */
   description?: string;
+  /** Defaults to "Your voice is sent to <plugin name>". */
   privacyTitle?: string;
+  /** Defaults to "Audio is sent to the <plugin name> plugin for transcription." */
   privacySummary?: string;
+  /** Whether `transcribe` receives the user's prompt. Defaults to false. */
   supportsPrompt?: boolean;
+  /** USD per minute of audio, used for Kepler's estimated-cost statistics. */
   pricePerMinute?: number;
+  /**
+   * Must settle within 35 s. Requires the `network` permission and the
+   * provider's domain in `networkUrls` to upload audio.
+   */
   transcribe(
     request: DictationRequest,
     ctx: PluginContext

@@ -117,7 +117,7 @@ A plugin is a default-exported object from `definePlugin()`. It has two layers:
 
 **Metadata** is the static description. `id`, `name`, `version`, `author`, `icon`, capabilities the CLI infers from your contributions, `settings`, `permissions`, and `networkUrls`. This gets serialized into `manifest.json` and tells Kepler who you are and what you need.
 
-**Contributions** describe what your plugin does: `searchModes`, `searchProviders`, `fileSearchProviders`, `widgets`, and `lookAhead`. Search modes and look-ahead need `id`, `title`, and `run()`. Global providers and widgets also need `match()`. File search providers need `id`, `title`, and `run()`, without `match()`.
+**Contributions** describe what your plugin does: `searchModes`, `searchProviders`, `fileSearchProviders`, `dictationProviders`, `widgets`, and `lookAhead`. Search modes and look-ahead need `id`, `title`, and `run()`. Global providers and widgets also need `match()`. File search providers need `id`, `title`, and `run()`, without `match()`. Dictation providers need `id`, `title`, and `transcribe()`.
 
 The CLI reads your TypeScript source, detects which contributions you've defined, and writes a `manifest.json` with the right `capabilities` flags. You don't manually set `hasSearchMode: true`. If you have `searchModes`, it's on.
 
@@ -147,6 +147,7 @@ capabilities: {
   hasSearchMode: true,        // inferred from searchModes
   isSearchProvider: true,     // inferred from searchProviders
   isFileSearchProvider: true, // inferred from fileSearchProviders (optional)
+  isDictationProvider: true,  // inferred from dictationProviders (optional)
   hasWidget: true,            // inferred from widgets
   lookAhead: true,            // inferred from lookAhead
 }
@@ -301,6 +302,76 @@ Honor `limit` and preserve the backend's result order. Kepler uses supplied scor
 Kepler owns file icons, presentation, and actions; don't return JavaScript row actions.
 An empty query can check readiness without searching.
 
+## Dictation providers
+
+Declare `dictationProviders` to add speech-to-text services to Kepler Dictation. Each provider appears in Settings > Dictation as `<title> — <plugin name>`. Kepler records the audio, and after the user finishes it calls `transcribe` once with the whole recording. There is no live streaming; plugin providers don't show text while the user speaks.
+
+```ts
+import { Dictation } from "@kepler-app/plugin-sdk";
+
+metadata: {
+  permissions: ["network"],
+  networkUrls: ["openai.com"],
+  settings: [{ id: "apiKey", title: "API Key", kind: "secureText", defaultValue: "" }],
+},
+dictationProviders: [
+  Dictation.provider({
+    id: "whisper",
+    title: "Whisper",
+    privacyTitle: "Your voice is sent to OpenAI",
+    privacySummary: "When you finish dictating, the recording is sent to OpenAI using your API key.",
+    supportsPrompt: true,
+    pricePerMinute: 0.003,
+    async transcribe(request, ctx) {
+      const apiKey = ctx.settings.apiKey as string;
+      if (!apiKey) return { error: "apiKeyMissing" };
+      const res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}` },
+        multipart: [
+          { name: "model", value: "gpt-4o-mini-transcribe" },
+          ...(request.language ? [{ name: "language", value: request.language }] : []),
+          ...(request.prompt ? [{ name: "prompt", value: request.prompt }] : []),
+          { name: "file", filename: "audio.wav", contentType: request.mimeType, base64: request.audioBase64 },
+        ],
+        timeoutMs: 30000,
+      });
+      if (res.status === 401) return { error: "apiKeyRejected" };
+      if (!res.ok) return { error: "serviceUnavailable", message: `OpenAI returned ${res.status}` };
+      return { text: (await res.json<{ text: string }>()).text };
+    },
+  }),
+],
+```
+
+For APIs that take the audio as the raw request body (such as Deepgram), send it with `bodyBase64`:
+
+```ts
+const res = await fetch("https://api.deepgram.com/v1/listen?smart_format=true", {
+  method: "POST",
+  headers: { Authorization: `Token ${apiKey}`, "Content-Type": request.mimeType },
+  bodyBase64: request.audioBase64,
+  timeoutMs: 30000,
+});
+```
+
+`transcribe(request, ctx)` receives a `DictationRequest`:
+
+| Field | Value |
+|-------|-------|
+| `audioBase64` | The whole recording, standard base64 |
+| `mimeType` | Currently always `audio/wav` (16-bit PCM, mono) |
+| `sampleRate` | Currently always `24000` |
+| `language` | ISO 639-1 code (`en`, `de`, `fr`, `es`, `ja`), omitted for automatic detection |
+| `vocabulary` | Words and names to recognize, possibly empty |
+| `prompt` | The user's prompt, only when `supportsPrompt` is true and it is nonempty |
+
+Return the transcript as a string or `{ text }`, or `{ error, message? }` with `error` set to `apiKeyMissing`, `apiKeyRejected`, or `serviceUnavailable`. A nonempty `message` replaces the default error text. If `transcribe` throws, rejects, or doesn't settle within 35 seconds, the user sees a generic "service unavailable" error, so return `{ error, message }` for failures the user can act on.
+
+Each contribution requires `id`, `title`, and `transcribe`. `privacyTitle` and `privacySummary` are shown in Settings and default to a notice that audio is sent to your plugin. `pricePerMinute` (USD per minute of audio) feeds Kepler's estimated-cost statistics. `description` is written to the manifest but not currently shown. The CLI infers `isDictationProvider`.
+
+The recording is uncompressed WAV, about 2.9 MB per minute (3.8 MB as base64). Binary uploads are limited to 25 MiB, about 8.5 minutes of audio.
+
 ## Widgets
 
 Widgets are inline resolved views drawn below the search bar. Kepler calls `match()`, then `run()`, and renders the result inline. Widget matching is advisory: `run` still executes with `Match.none()` when `match` does not match, so return `null` from `run` when the query isn't relevant.
@@ -409,7 +480,7 @@ ctx.notify("Saved")
 ctx.notifications.show("Saved", { systemImage: "checkmark.circle.fill" })
 ```
 
-`fetch()` is available as a global. No import needed. It's a polyfill provided by the host, not the browser version. It returns a `KeplerResponse` with `ok`, `status`, `headers` (as a plain object), `.text()`, and `.json()`. No `Blob`, no `FormData`, no streaming. Text/JSON bodies only.
+`fetch()` is available as a global. No import needed. It's a polyfill provided by the host, not the browser version. It returns a `KeplerResponse` with `ok`, `status`, `headers` (as a plain object), `.text()`, and `.json()`. No `Blob`, no `FormData`, no streaming. Request bodies are text/JSON (`body`), raw bytes as base64 (`bodyBase64`), or multipart form data (`multipart`); see Networking.
 
 `XMLHttpRequest` is also available globally, with the same network permission/domain gating as `fetch`. Async only — synchronous requests throw. There is no `onprogress`. Use it for libraries that expect XHR rather than `fetch`.
 
@@ -581,7 +652,26 @@ metadata: {
 
 Domains are validated by the CLI and enforced by the host. Declare registrable domains only (no protocols, paths, IP addresses, `.local` names, or public suffixes like `com`, `co.uk`, or `github.io`; `localhost` / loopback is only allowed during local development). Subdomains are automatically allowed, so listing `github.com` covers `api.github.com` too. Redirects are also checked against the allowlist.
 
-Both `fetch` and `XMLHttpRequest` share the same 10-second timeout, 5 MiB response limit, and permission/domain gating. `fetch` rejects invalid URLs and network, DNS, or TLS failures; HTTP responses outside 200–299 still resolve, so check `res.ok`. Its `text()` and `json()` body readers return real promises. The returned object is a host-provided `KeplerResponse`, not the browser `Response`. Headers are a plain object (`res.headers["content-type"]`), not a `Headers` instance. Calling `abort()` cancels an active XHR and resets it to `UNSENT`.
+Both `fetch` and `XMLHttpRequest` share the same 10-second default timeout, 5 MiB response limit, and permission/domain gating. `fetch` rejects invalid URLs and network, DNS, or TLS failures; HTTP responses outside 200–299 still resolve, so check `res.ok`. Its `text()` and `json()` body readers return real promises. The returned object is a host-provided `KeplerResponse`, not the browser `Response`. Headers are a plain object (`res.headers["content-type"]`), not a `Headers` instance. Calling `abort()` cancels an active XHR and resets it to `UNSENT`.
+
+`fetch` also accepts binary uploads and a longer timeout. Set at most one of `body`, `bodyBase64`, and `multipart`:
+
+```ts
+// Raw bytes. Content-Type defaults to application/octet-stream.
+await fetch("https://api.example.com/upload", { method: "POST", bodyBase64: base64Data });
+
+// multipart/form-data. Kepler sets the Content-Type and boundary.
+await fetch("https://api.example.com/files", {
+  method: "POST",
+  multipart: [
+    { name: "purpose", value: "transcription" },
+    { name: "file", filename: "audio.wav", contentType: "audio/wav", base64: base64Data },
+  ],
+  timeoutMs: 30000,
+});
+```
+
+`bodyBase64` must be standard base64 (no whitespace or `data:` prefix) and decodes to at most 25 MiB. `multipart` takes 1 to 32 parts, at most 25 MiB in total; names and filenames can’t contain quotes or line breaks, and file parts default to filename `blob` and type `application/octet-stream`. `timeoutMs` is a whole number of milliseconds from 1 to 30000 (default 10000), but the calling contribution’s deadline still applies: 10 seconds for search, widgets, and look-ahead, 35 seconds for dictation. Invalid options reject the promise without sending anything. Network permission, `networkUrls`, and redirect checks are the same as for text bodies. `XMLHttpRequest` keeps text/JSON bodies and the 10-second timeout.
 
 ## Subprocess sessions
 
@@ -634,7 +724,7 @@ Your plugin runs inside JavaScriptCore, not a browser and not Node. Specifically
 - **No timers:** no `setTimeout`, no `setInterval`. Async work uses Promises and host bridges
 - **No module system:** your script is bundled to a single IIFE that assigns the global `KeplerPlugin`. Kepler looks for that global after evaluating your script
 - **JSON only:** all values crossing the XPC bridge must be JSON-serializable. `undefined` becomes absent. `Date` must be an ISO 8601 string. Circular references are a runtime error
-- **`fetch` and `XMLHttpRequest` are host-provided:** HTTPS/HTTP only, text/JSON bodies only, 10-second timeout, 5 MiB response limit
+- **`fetch` and `XMLHttpRequest` are host-provided:** HTTPS/HTTP only, 10-second default timeout, 5 MiB text response limit. Binary uploads use `fetch` with `bodyBase64` or `multipart`
 - **`console` logs in DEBUG builds only**
 
 ## CLI reference
@@ -677,6 +767,7 @@ What gets written:
 | `contributions.searchModes[]` | From `searchModes` array, each with `id`, `title`, `subtitle`, `keywords`, `icon`, `shortcutPrefix`, `placeholder` |
 | `contributions.searchProviders[]` | From `searchProviders` array, with `id`, `title`, `priorityBias`, `supportsTabResults` |
 | `contributions.fileSearchProviders[]` | From `fileSearchProviders` array (`id`, `title`, and `run` required; emits `id` and `title`) |
+| `contributions.dictationProviders[]` | From `dictationProviders` array (`id`, `title`, and `transcribe` required; emits `id`, `title`, `description`, `privacyTitle`, `privacySummary`, `supportsPrompt`, `pricePerMinute`) |
 | `contributions.widgets[]` | From `widgets` array, with `id`, `title`, `priorityBias` |
 | `contributions.lookAhead[]` | From `lookAhead` array (`id` and `title` required) |
 

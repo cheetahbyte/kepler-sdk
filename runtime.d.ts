@@ -26,21 +26,64 @@ interface KeplerResponse {
   json<T = unknown>(): Promise<T>;
 }
 
+/** A text field in a `multipart` body. */
+interface KeplerMultipartTextPart {
+  name: string;
+  value: string;
+  base64?: never;
+  filename?: never;
+  contentType?: never;
+}
+
+/** A file in a `multipart` body. Its bytes are given as base64. */
+interface KeplerMultipartFilePart {
+  name: string;
+  /** Standard base64 without whitespace or a `data:` prefix. */
+  base64: string;
+  /** Defaults to `"blob"`. Many APIs infer the audio format from the extension, so set it. */
+  filename?: string;
+  /** Defaults to `"application/octet-stream"`. */
+  contentType?: string;
+  value?: never;
+}
+
+type KeplerMultipartPart = KeplerMultipartTextPart | KeplerMultipartFilePart;
+
+/**
+ * Set at most one of `body`, `bodyBase64`, and `multipart`; the host rejects
+ * the request otherwise. `FormData`, `Blob`, and `ArrayBuffer` are NOT supported.
+ */
 interface KeplerRequestInit {
   method?: string;
   headers?: Record<string, string>;
-  /**
-   * Request body. A string is sent as UTF-8; an object/array is JSON-encoded
-   * by the host. `FormData`, `Blob`, and `ArrayBuffer` are NOT supported.
-   */
+  /** Text body. A string is sent as UTF-8; an object/array is JSON-encoded by the host. */
   body?: string | Record<string, unknown> | unknown[];
+  /**
+   * Raw binary body as standard base64. The host decodes it and sends the bytes
+   * (at most 25 MiB decoded). Content-Type defaults to `application/octet-stream`
+   * unless set in `headers`.
+   */
+  bodyBase64?: string;
+  /**
+   * `multipart/form-data` body: 1 to 32 parts, at most 25 MiB in total. The host
+   * generates the boundary and sets Content-Type, replacing any in `headers`.
+   * Names and filenames must not contain quotes or line breaks.
+   */
+  multipart?: KeplerMultipartPart[];
+  /**
+   * Request timeout in whole milliseconds, 1 to 30000. Defaults to 10000.
+   * The calling contribution's own deadline still applies: 10 s for search,
+   * widgets, and look-ahead, 35 s for dictation `transcribe`.
+   */
+  timeoutMs?: number;
 }
 
 /**
- * Host `fetch`. HTTPS/HTTP only, ~10s timeout, 5 MiB response limit, and
- * text/JSON bodies only (binary responses are decoded as UTF-8 and will be
- * garbled). Rejects on invalid URLs or network, DNS, and TLS failures; a
- * non-2xx response still resolves with `ok === false`.
+ * Host `fetch`. HTTPS/HTTP only, 10 s default timeout (see `timeoutMs`), 5 MiB
+ * response limit. Responses are decoded as UTF-8 text, so binary responses are
+ * garbled; binary request bodies go through `bodyBase64` or `multipart`.
+ * Rejects on invalid URLs, invalid request options, or network, DNS, and TLS
+ * failures; a non-2xx response still resolves with `ok === false`.
  */
 declare function fetch(input: string, init?: KeplerRequestInit): Promise<KeplerResponse>;
 

@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createJiti } from "jiti";
 
 import plugin, { representativeValues } from "./fixtures/contract-plugin.mjs";
 import { Action } from "../dist/index.js";
@@ -12,6 +13,13 @@ const fixtureURL = new URL("./fixtures/plugin-contract-v1.json", import.meta.url
 const entryURL = new URL("./fixtures/contract-plugin.mjs", import.meta.url);
 const bundleEntryURL = new URL("./fixtures/bundle-plugin.ts", import.meta.url);
 const cliURL = new URL("../dist/cli.js", import.meta.url);
+const dictationEntryURL = new URL("./fixtures/dictation-plugin.ts", import.meta.url);
+// Mirrored verbatim in Kepler's KeplerUnitTests/Plugins/PluginDictationContractTests.swift.
+const dictationFixtureURL = new URL("./fixtures/dictation-manifest.json", import.meta.url);
+
+function runCLI(...args) {
+  return spawnSync(process.execPath, [cliURL.pathname, ...args], { encoding: "utf8" });
+}
 
 test("public builders expose the 1.0 runtime shapes", () => {
   assert.deepEqual(representativeValues.toggle, { type: "toggle", value: true });
@@ -92,6 +100,73 @@ test("CLI no longer infers capabilities from legacy entry points", async () => {
     hasWidget: false,
     lookAhead: false,
   });
+});
+
+test("CLI emits dictation provider descriptors and infers isDictationProvider", async () => {
+  const result = runCLI("manifest", dictationEntryURL.pathname);
+  assert.equal(result.status, 0, result.stderr);
+  const expected = JSON.parse(await readFile(dictationFixtureURL, "utf8"));
+  assert.deepEqual(JSON.parse(result.stdout), expected);
+});
+
+test("CLI requires transcribe on dictation providers", () => {
+  const missing = new URL("./fixtures/missing-transcribe-plugin.mjs", import.meta.url);
+  const result = runCLI("manifest", missing.pathname);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /dictationProviders\[0\]\.transcribe is required/);
+});
+
+test("runtime.d.ts accepts the binary fetch shapes the host supports and rejects malformed ones", () => {
+  const tsc = new URL("../node_modules/typescript/bin/tsc", import.meta.url);
+  const project = new URL("./fixtures/tsconfig.json", import.meta.url);
+  const result = spawnSync(process.execPath, [tsc.pathname, "-p", project.pathname], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
+test("documented dictation examples send host-shaped multipart and raw uploads", async () => {
+  const { default: speech } = await createJiti(import.meta.url).import(dictationEntryURL.pathname);
+  const calls = [];
+  const responses = [
+    { ok: true, status: 200, json: async () => ({ text: "hello" }) },
+    { ok: false, status: 401, json: async () => ({}) },
+    { ok: true, status: 200, json: async () => ({ results: { channels: [{ alternatives: [{ transcript: "raw text" }] }] } }) },
+  ];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init });
+    return responses.shift();
+  };
+  try {
+    const request = {
+      audioBase64: "UklGRg==",
+      mimeType: "audio/wav",
+      sampleRate: 24000,
+      language: "de",
+      vocabulary: [],
+    };
+    const ctx = { settings: { apiKey: "key" } };
+    const [multipart, raw] = speech.dictationProviders;
+
+    assert.deepEqual(await multipart.transcribe(request, ctx), { text: "hello" });
+    assert.deepEqual(await multipart.transcribe(request, ctx), { error: "apiKeyRejected" });
+    assert.equal(await raw.transcribe(request, ctx), "raw text");
+    assert.deepEqual(await multipart.transcribe(request, { settings: { apiKey: "" } }), { error: "apiKeyMissing" });
+
+    const [first, , third] = calls;
+    assert.equal(calls.length, 3);
+    assert.equal(first.init.body, undefined);
+    assert.equal(first.init.timeoutMs, 30000);
+    assert.deepEqual(first.init.multipart, [
+      { name: "model", value: "gpt-4o-mini-transcribe" },
+      { name: "language", value: "de" },
+      { name: "file", filename: "audio.wav", contentType: "audio/wav", base64: "UklGRg==" },
+    ]);
+    assert.equal(third.init.bodyBase64, "UklGRg==");
+    assert.equal(third.init.headers["Content-Type"], "audio/wav");
+    assert.equal(third.init.body, undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("CLI bundle output has the exact host filenames and global", async () => {
